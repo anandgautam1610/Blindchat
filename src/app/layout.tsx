@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Script from "next/script";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -17,12 +16,11 @@ export default function RootLayout({
     <html lang="en" className="dark">
       <body className="min-h-screen bg-[#0B0F19] text-slate-100 antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
         {children}
-        <Script
-          id="adsterra-social-bar"
+        <script
           data-cfasync="false"
           src="https://bicea.org/14/2272674b97fbb360948d4e49d7e59536"
-          strategy="afterInteractive"
-        />
+          async
+        ></script>
       </body>
     </html>
   );
