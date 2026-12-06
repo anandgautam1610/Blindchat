@@ -19,22 +19,59 @@ export function AdSlot({ id, variant, className = "" }: AdSlotProps) {
 
     container.innerHTML = "";
 
-    const configScript = document.createElement("script");
-    configScript.innerHTML =
-      "window.atOptions = { 'key': 'd99f5d51a2fad6c43cbb6c9e733c071c', 'format': 'iframe', 'height': 600, 'width': 160, 'params': {} };";
+    const iframe = document.createElement("iframe");
+    iframe.title = `Advertisement (${id})`;
+    iframe.width = "160";
+    iframe.height = "600";
+    iframe.setAttribute("scrolling", "no");
+    iframe.setAttribute("frameborder", "0");
+    iframe.style.border = "none";
+    iframe.style.overflow = "hidden";
+    iframe.style.display = "block";
+    iframe.style.width = "160px";
+    iframe.style.height = "600px";
+    iframe.style.background = "transparent";
 
-    const invokeScript = document.createElement("script");
-    invokeScript.src = "https://bicea.org/22/d99f5d51a2fad6c43cbb6c9e733c071c";
-    invokeScript.async = true;
-    invokeScript.setAttribute("data-cfasync", "false");
+    container.appendChild(iframe);
 
-    container.appendChild(configScript);
-    container.appendChild(invokeScript);
+    const doc = iframe.contentWindow?.document;
+    if (doc) {
+      doc.open();
+      doc.write(`<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 160px;
+        height: 600px;
+        overflow: hidden;
+        background: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <script>
+      atOptions = {
+        'key' : 'd99f5d51a2fad6c43cbb6c9e733c071c',
+        'format' : 'iframe',
+        'height' : 600,
+        'width' : 160,
+        'params' : {}
+      };
+    </script>
+    <script data-cfasync="false" src="https://bicea.org/22/d99f5d51a2fad6c43cbb6c9e733c071c"></script>
+  </body>
+</html>`);
+      doc.close();
+    }
 
     return () => {
       container.innerHTML = "";
     };
-  }, [variant]);
+  }, [id, variant]);
 
   if (variant === "mobile") {
     return (
