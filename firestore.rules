@@ -1,0 +1,47 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Users can ONLY read, create, update, and delete their own saved chats.
+    // Anonymous users must never persist chat history on the client; we also
+    // enforce non-anonymous authentication here in Firestore rules as defense-in-depth.
+    match /users/{uid}/saved_chats/{chatId} {
+      allow read, write: if request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    // Central login analytics: any authenticated user (anonymous or Google)
+    // can create a single login log entry for their own uid.
+    // No client reads, updates, or deletes are permitted.
+    match /login_logs/{logId} {
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.loginType in ['anonymous', 'google']
+        && request.resource.data.deviceType in ['mobile', 'desktop']
+        && request.resource.data.userAgent is string
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'loginType',
+          'timestamp',
+          'deviceType',
+          'userAgent'
+        ]);
+      allow read, update, delete: if false;
+    }
+
+    // Abuse reports: authenticated users can submit a report; no client read/update/delete.
+    match /reports/{reportId} {
+      allow create: if request.auth != null
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.reportedUid is string
+        && request.resource.data.reportedUid != request.auth.uid;
+      allow read, update, delete: if false;
+    }
+
+    // Deny everything else by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

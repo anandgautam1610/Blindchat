@@ -1,0 +1,21 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Ephemeral room media: only authenticated users can upload/read/delete valid
+    // images (<= 5MB) and videos (<= 15MB) inside temp_media/{roomId}/{fileId}.
+    match /temp_media/{roomId}/{fileId} {
+      allow read, delete: if request.auth != null;
+      allow write: if request.auth != null
+        && (
+          (request.resource.contentType.matches('image/(jpeg|png|gif|webp)') && request.resource.size <= 5 * 1024 * 1024)
+          ||
+          (request.resource.contentType.matches('video/(mp4|webm)') && request.resource.size <= 15 * 1024 * 1024)
+        );
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

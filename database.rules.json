@@ -1,0 +1,44 @@
+{
+  "rules": {
+    "presence": {
+      ".read": true,
+      "$sessionId": {
+        ".write": true,
+        ".validate": "newData.hasChildren(['online', 'connectedAt']) && newData.child('online').isBoolean() && newData.child('connectedAt').isNumber()",
+        "online": {
+          ".validate": "newData.isBoolean()"
+        },
+        "connectedAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "matchmaking_queue": {
+      ".read": "auth != null",
+      ".indexOn": ["status", "joinedAt"],
+      "$uid": {
+        ".write": "auth != null && (auth.uid === $uid || (data.exists() && (data.child('status').val() === 'waiting' || data.child('matchedWith').val() === auth.uid)))",
+        ".validate": "newData.hasChildren(['uid', 'status', 'joinedAt']) && newData.child('uid').val() === $uid"
+      }
+    },
+    "active_rooms": {
+      "$roomId": {
+        ".read": "auth != null && data.child('participants/' + auth.uid).val() === true",
+        ".write": "auth != null && ((!data.exists() && newData.child('participants/' + auth.uid).val() === true) || (data.exists() && data.child('participants/' + auth.uid).val() === true))",
+        "messages": {
+          "$msgId": {
+            ".validate": "newData.hasChildren(['senderUid', 'type', 'createdAt']) && newData.child('senderUid').val() === auth.uid"
+          }
+        },
+        "typing": {
+          "$uid": {
+            ".validate": "$uid === auth.uid && newData.isBoolean()"
+          }
+        }
+      }
+    }
+  }
+}
