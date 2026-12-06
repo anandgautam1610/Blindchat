@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Megaphone } from "lucide-react";
 
 interface AdSlotProps {
@@ -9,7 +9,42 @@ interface AdSlotProps {
   className?: string;
 }
 
+const SIDEBAR_AD_SRCDOC = `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 160px;
+        height: 600px;
+        overflow: hidden;
+        background: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <script>
+      atOptions = {
+        'key' : 'd99f5d51a2fad6c43cbb6c9e733c071c',
+        'format' : 'iframe',
+        'height' : 600,
+        'width' : 160,
+        'params' : {}
+      };
+    </script>
+    <script data-cfasync="false" src="https://bicea.org/22/d99f5d51a2fad6c43cbb6c9e733c071c"></script>
+  </body>
+</html>`;
+
 export function AdSlot({ id, variant, className = "" }: AdSlotProps) {
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   if (variant === "mobile") {
     return (
       <aside
@@ -43,28 +78,24 @@ export function AdSlot({ id, variant, className = "" }: AdSlotProps) {
     <aside
       id={id}
       aria-label="Advertisement"
-      className={`flex flex-col justify-between rounded-2xl border border-slate-800/80 bg-[#111827]/70 p-4 backdrop-blur-sm ${className}`}
+      className={`flex items-center justify-center overflow-hidden rounded-xl bg-[#111827]/40 ${className}`}
     >
-      <div className="flex items-center justify-between">
-        <span className="rounded-full border border-slate-700/80 bg-slate-800/70 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-slate-400">
-          Ad
-        </span>
-        <span className="text-[11px] text-slate-500">160×600</span>
-      </div>
-
-      <div className="my-auto flex flex-col items-center justify-center py-12 text-center">
-        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-indigo-500/20 bg-indigo-500/10 text-indigo-400">
-          <Megaphone className="h-5 w-5" />
-        </div>
-        <p className="text-xs font-medium text-slate-300">Ad Space</p>
-        <p className="mt-1 max-w-[140px] text-[11px] leading-relaxed text-slate-500">
-          Non-intrusive sidebar placement ({id})
-        </p>
-      </div>
-
-      <div className="border-t border-slate-800/80 pt-3 text-center text-[10px] text-slate-500">
-        Keeps BlindChat free
-      </div>
+      {mounted ? (
+        <iframe
+          title={`Advertisement (${id})`}
+          srcDoc={SIDEBAR_AD_SRCDOC}
+          width={160}
+          height={600}
+          scrolling="no"
+          className="block h-[600px] w-[160px] border-0 bg-transparent"
+          style={{ border: "none", overflow: "hidden" }}
+        />
+      ) : (
+        <div
+          aria-hidden="true"
+          className="h-[600px] w-[160px] bg-transparent"
+        />
+      )}
     </aside>
   );
 }
