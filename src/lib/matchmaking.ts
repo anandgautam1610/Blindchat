@@ -525,11 +525,17 @@ export function subscribeToRoom(
 
 export type RoomRootNode = "active_rooms" | "privateRooms";
 
+export interface MessageSenderMeta {
+  senderSessionId?: string;
+  senderAlias?: string;
+}
+
 export async function sendTextMessage(
   roomId: string,
   senderUid: string,
   text: string,
-  rootNode: RoomRootNode = "active_rooms"
+  rootNode: RoomRootNode = "active_rooms",
+  meta?: MessageSenderMeta
 ): Promise<string> {
   const trimmed = text.trim();
   if (!trimmed) return "";
@@ -542,6 +548,8 @@ export async function sendTextMessage(
   await set(newMsgRef, {
     id,
     senderUid,
+    ...(meta?.senderSessionId ? { senderSessionId: meta.senderSessionId } : {}),
+    ...(meta?.senderAlias ? { senderAlias: meta.senderAlias } : {}),
     type: "text",
     text: trimmed,
     createdAt: Date.now(),
@@ -554,7 +562,8 @@ export async function sendMediaMessage(
   roomId: string,
   senderUid: string,
   media: UploadedMedia,
-  rootNode: RoomRootNode = "active_rooms"
+  rootNode: RoomRootNode = "active_rooms",
+  meta?: MessageSenderMeta
 ): Promise<string> {
   const { rtdb } = getFirebaseClients();
   const messagesRef = ref(rtdb, `${rootNode}/${roomId}/messages`);
@@ -564,6 +573,8 @@ export async function sendMediaMessage(
   await set(newMsgRef, {
     id,
     senderUid,
+    ...(meta?.senderSessionId ? { senderSessionId: meta.senderSessionId } : {}),
+    ...(meta?.senderAlias ? { senderAlias: meta.senderAlias } : {}),
     type: media.kind,
     mediaUrl: media.mediaUrl,
     mediaPath: media.mediaPath,
@@ -577,13 +588,13 @@ export async function sendMediaMessage(
 
 export async function setTypingStatus(
   roomId: string,
-  uid: string,
+  actorId: string,
   isTyping: boolean,
   rootNode: RoomRootNode = "active_rooms"
 ): Promise<void> {
   try {
     const { rtdb } = getFirebaseClients();
-    const typingRef = ref(rtdb, `${rootNode}/${roomId}/typing/${uid}`);
+    const typingRef = ref(rtdb, `${rootNode}/${roomId}/typing/${actorId}`);
     if (isTyping) {
       await set(typingRef, true);
     } else {
@@ -597,13 +608,16 @@ export async function setTypingStatus(
 export async function toggleMessageReaction(
   roomId: string,
   msgId: string,
-  uid: string,
+  actorId: string,
   emoji: string,
   currentEmoji: string | undefined,
   rootNode: RoomRootNode = "active_rooms"
 ): Promise<void> {
   const { rtdb } = getFirebaseClients();
-  const reactionRef = ref(rtdb, `${rootNode}/${roomId}/reactions/${msgId}/${uid}`);
+  const reactionRef = ref(
+    rtdb,
+    `${rootNode}/${roomId}/reactions/${msgId}/${actorId}`
+  );
   if (currentEmoji === emoji) {
     await remove(reactionRef);
   } else {

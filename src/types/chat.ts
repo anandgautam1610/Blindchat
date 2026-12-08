@@ -30,16 +30,24 @@ export interface RoomData {
   reactions?: Record<string, Record<string, string>>;
 }
 
+export interface PrivateRoomMember {
+  sessionId?: string;
+  uid?: string;
+  alias: string;
+  joinedAt: number;
+  gender?: UserGender;
+}
+
 export interface PrivateRoomData {
   roomCode: string;
   createdAt: number | object;
   hostUid: string;
+  hostSessionId?: string;
   hostAlias: string;
-  guestUid?: string;
-  guestAlias?: string;
   status: "waiting" | "active" | "closed";
-  participants: Record<string, boolean>;
-  participantNicknames: Record<string, string>;
+  members?: Record<string, PrivateRoomMember>;
+  participants?: Record<string, boolean>;
+  participantNicknames?: Record<string, string>;
   participantGenders?: Record<string, UserGender>;
   typing?: Record<string, boolean>;
   messages?: Record<string, ChatMessage>;
@@ -51,6 +59,8 @@ export type MessageType = "text" | "image" | "video" | "system";
 export interface ChatMessage {
   id: string;
   senderUid: string;
+  senderSessionId?: string;
+  senderAlias?: string;
   type: MessageType;
   text?: string;
   mediaUrl?: string;

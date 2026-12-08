@@ -21,6 +21,7 @@ import {
   SmilePlus,
   Sparkles,
   UserCheck,
+  Users,
   X,
 } from "lucide-react";
 import {
@@ -28,6 +29,7 @@ import {
   ChatRoomMode,
   ChatSessionState,
   PreferredGender,
+  PrivateRoomMember,
   RoomData,
   UserGender,
 } from "@/types/chat";
@@ -40,6 +42,9 @@ interface ChatWindowProps {
   sessionState: ChatSessionState;
   roomMode?: ChatRoomMode;
   privateRoomCode?: string | null;
+  privateSessionId?: string | null;
+  privateMembers?: PrivateRoomMember[];
+  privateTypingAliases?: string[];
   room: RoomData | null;
   partnerUid: string | null;
   myNickname?: string;
@@ -81,6 +86,9 @@ export function ChatWindow({
   sessionState,
   roomMode = "random",
   privateRoomCode = null,
+  privateSessionId = null,
+  privateMembers = [],
+  privateTypingAliases = [],
   room,
   partnerUid,
   myNickname = "You",
@@ -379,10 +387,10 @@ export function ChatWindow({
       )}
 
       {/* Chat Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0B0F19]/60 px-4 py-3">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800 bg-[#0B0F19]/60 px-3.5 py-3 sm:px-4">
+        <div className="flex min-w-0 max-w-full flex-1 items-start gap-2.5 sm:items-center sm:gap-3">
           <span
-            className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+            className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full sm:mt-0 ${
               sessionState === "connected"
                 ? "animate-pulse bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]"
                 : sessionState === "waiting_private"
@@ -392,44 +400,57 @@ export function ChatWindow({
                 : "bg-slate-500"
             }`}
           />
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-sm font-semibold text-slate-100">
                 {sessionState === "searching"
                   ? "Finding a match..."
                   : sessionState === "waiting_private"
-                  ? "Waiting for partner..."
+                  ? "Waiting for members..."
+                  : roomMode === "private"
+                  ? sessionState === "disconnected"
+                    ? "Left private room"
+                    : "Private Room"
                   : sessionState === "connected"
                   ? partnerNickname
-                  : roomMode === "private"
-                  ? "Private room ended"
                   : `${partnerNickname} disconnected`}
               </h2>
               {roomMode === "private" && privateRoomCode && (
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/35 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-medium text-indigo-200">
-                  <Lock className="h-3 w-3 text-indigo-300" />
-                  <span className="font-mono font-bold tracking-wider">
-                    {privateRoomCode}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleCopyPrivateCode}
-                    className="ml-0.5 inline-flex items-center gap-1 rounded-full bg-indigo-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-100 transition hover:bg-indigo-500/40"
-                    title="Copy Room Code"
-                  >
-                    {copiedCode ? (
-                      <>
-                        <Check className="h-2.5 w-2.5 text-emerald-300" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-2.5 w-2.5" />
-                        <span>Copy Code</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+                <>
+                  <div className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border border-indigo-500/35 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-200">
+                    <Lock className="h-3 w-3 shrink-0 text-indigo-300" />
+                    <span className="font-mono font-bold tracking-wider">
+                      {privateRoomCode}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCopyPrivateCode}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-indigo-500/25 px-2 py-0.5 text-[11px] font-semibold text-indigo-100 transition hover:bg-indigo-500/40"
+                      title="Copy Room Code"
+                    >
+                      {copiedCode ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-300" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          <span>Copy Code</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {sessionState !== "disconnected" && (
+                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-300">
+                      <Users className="h-3 w-3 shrink-0" />
+                      <span className="tabular-nums">
+                        {privateMembers.length} online in room
+                      </span>
+                    </span>
+                  )}
+                </>
               )}
               {partnerGender &&
                 sessionState !== "searching" &&
@@ -452,7 +473,24 @@ export function ChatWindow({
               )}
             </div>
 
-            {sessionState === "connected" && strangerInterests.length > 0 && (
+            {roomMode === "private" &&
+              sessionState === "connected" &&
+              privateMembers.length > 0 && (
+                <p className="mt-0.5 truncate text-[11px] text-slate-400">
+                  In room:{" "}
+                  {privateMembers
+                    .map((m) =>
+                      m.sessionId === privateSessionId
+                        ? `${m.alias} (you)`
+                        : m.alias
+                    )
+                    .join(", ")}
+                </p>
+              )}
+
+            {roomMode === "random" &&
+              sessionState === "connected" &&
+              strangerInterests.length > 0 && (
               <div className="mt-1 flex flex-wrap gap-1">
                 {strangerInterests.slice(0, 5).map((tag) => {
                   const isShared = sharedInterests.includes(tag);
@@ -575,13 +613,13 @@ export function ChatWindow({
               <KeyRound className="h-8 w-8" />
             </div>
             <h3 className="text-base font-semibold text-slate-100">
-              Waiting for partner to join...
+              Waiting for friends to join...
             </h3>
             <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-400">
-              Share this 6-character room code with your friend. You will
-              connect automatically as soon as they join as{" "}
+              Share this 6-character room code with anyone. You will enter the
+              chat as soon as another participant joins{" "}
               <span className="font-medium text-emerald-300">{myNickname}</span>
-              &apos;s partner.
+              .
             </p>
 
             {privateRoomCode && (
@@ -671,7 +709,7 @@ export function ChatWindow({
                 <UserCheck className="h-3.5 w-3.5 text-emerald-400" />
                 <span>
                   {roomMode === "private" && privateRoomCode
-                    ? `Private Room ${privateRoomCode} · You (${myNickname}) are chatting with ${partnerNickname}. Say hi!`
+                    ? `Private Room ${privateRoomCode} · ${privateMembers.length} online in room · Chatting as ${myNickname}`
                     : sharedInterests.length > 0
                     ? `You (${myNickname}) are chatting with ${partnerNickname}! Shared interests: ${sharedInterests
                         .map((t) => `#${t}`)
@@ -683,18 +721,28 @@ export function ChatWindow({
 
             {/* Messages */}
             {messages.map((msg) => {
-              const isOwn = msg.senderUid === user?.uid;
+              const isOwn =
+                roomMode === "private" && privateSessionId && msg.senderSessionId
+                  ? msg.senderSessionId === privateSessionId
+                  : msg.senderUid === user?.uid;
+              const myActorId =
+                roomMode === "private" && privateSessionId
+                  ? privateSessionId
+                  : user?.uid;
+              const senderLabel = isOwn
+                ? `You (${myNickname})`
+                : msg.senderAlias || partnerNickname;
               const visible = isMediaVisible(msg.id, isOwn);
               const msgReactions = reactions[msg.id] || {};
               const reactionGroups = Object.entries(msgReactions).reduce<
                 Record<string, { count: number; reactedByMe: boolean }>
-              >((acc, [reactorUid, emoji]) => {
+              >((acc, [reactorId, emoji]) => {
                 if (!emoji) return acc;
                 if (!acc[emoji]) {
                   acc[emoji] = { count: 0, reactedByMe: false };
                 }
                 acc[emoji].count += 1;
-                if (user?.uid && reactorUid === user.uid) {
+                if (myActorId && reactorId === myActorId) {
                   acc[emoji].reactedByMe = true;
                 }
                 return acc;
@@ -716,7 +764,7 @@ export function ChatWindow({
                           : "font-medium text-emerald-400"
                       }
                     >
-                      {isOwn ? `You (${myNickname})` : partnerNickname}
+                      {senderLabel}
                     </span>
                     <span>{formatMessageTime(msg.createdAt)}</span>
                   </div>
@@ -899,23 +947,32 @@ export function ChatWindow({
             })}
 
             {/* Typing Indicator */}
-            {sessionState === "connected" && isStrangerTyping && (
-              <div className="flex items-center gap-2 pt-1 text-xs text-slate-400">
-                <div className="flex items-center gap-1 rounded-full border border-slate-800 bg-[#0B0F19] px-3 py-1.5">
-                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-400 [animation-delay:-0.3s]" />
-                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-400 [animation-delay:-0.15s]" />
-                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-400" />
+            {sessionState === "connected" &&
+              (roomMode === "private"
+                ? privateTypingAliases.length > 0
+                : isStrangerTyping) && (
+                <div className="flex items-center gap-2 pt-1 text-xs text-slate-400">
+                  <div className="flex items-center gap-1 rounded-full border border-slate-800 bg-[#0B0F19] px-3 py-1.5">
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-400 [animation-delay:-0.3s]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-400 [animation-delay:-0.15s]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-400" />
+                  </div>
+                  <span>
+                    {roomMode === "private"
+                      ? privateTypingAliases.length === 1
+                        ? `${privateTypingAliases[0]} is typing...`
+                        : `${privateTypingAliases.join(", ")} are typing...`
+                      : `${partnerNickname} is typing...`}
+                  </span>
                 </div>
-                <span>{partnerNickname} is typing...</span>
-              </div>
-            )}
+              )}
 
             {/* Disconnected Footer Notice */}
             {sessionState === "disconnected" && (
               <div className="mt-4 flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-[#0B0F19]/80 p-5 text-center">
                 <p className="text-sm font-medium text-slate-200">
                   {roomMode === "private"
-                    ? `Private room ${privateRoomCode || ""} ended. Ephemeral messages were cleared.`
+                    ? `You left private room ${privateRoomCode || ""}.`
                     : `Chat with ${partnerNickname} ended. Ephemeral messages were cleared.`}
                 </p>
                 <div className="flex flex-wrap justify-center gap-2">
