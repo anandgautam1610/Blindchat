@@ -1,10 +1,38 @@
 import type { Metadata } from "next";
 import "./globals.css";
 
+const SITE_URL = "https://blindchat-beryl.vercel.app";
+const SITE_TITLE = "BlindChat — Free Anonymous Random Chat & Private Rooms";
+const SITE_DESCRIPTION =
+  "Talk to strangers online anonymously with zero sign-up. Match by interests, create unlimited private chat rooms, and share text, photos, and videos safely on BlindChat.";
+
 export const metadata: Metadata = {
-  title: "BlindChat — Anonymous Random Text Chat",
-  description:
-    "BlindChat: Anonymous random chat • No video. Instant 1-on-1 text conversations with interest matching, ephemeral media sharing, and zero-trace guest privacy.",
+  metadataBase: new URL(SITE_URL),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  keywords: [
+    "anonymous chat",
+    "talk to strangers",
+    "random chat online",
+    "omegle alternative",
+    "private chat room",
+    "free text chat",
+    "blindchat",
+  ],
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    url: SITE_URL,
+    siteName: "BlindChat",
+    type: "website",
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
 };
 
 export default function RootLayout({
