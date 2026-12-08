@@ -7,7 +7,9 @@ import {
   CheckCircle2,
   Hash,
   History,
+  KeyRound,
   Lock,
+  LogIn,
   LogOut,
   MessageSquareText,
   Plus,
@@ -36,17 +38,28 @@ import {
   generateAnonymousName,
   normalizeInterests,
   reportUser,
+  RoomRootNode,
   sendMediaMessage,
   sendTextMessage,
   setTypingStatus,
   startMatchmaking,
   subscribeToRoom,
+  toggleMessageReaction,
 } from "@/lib/matchmaking";
+import {
+  createPrivateRoom,
+  joinPrivateRoom,
+  leaveAndCleanupPrivateRoom,
+  normalizePrivateRoomCode,
+  subscribeToPrivateRoom,
+} from "@/lib/privateRooms";
 import { subscribeToOnlinePresence } from "@/lib/presence";
 import {
   ChatMessage,
+  ChatRoomMode,
   ChatSessionState,
   PreferredGender,
+  PrivateRoomData,
   RoomData,
   SavedChat,
   UserGender,
@@ -87,9 +100,18 @@ export default function HomePage() {
 
   // Matchmaking & room state
   const [sessionState, setSessionState] = useState<ChatSessionState>("idle");
+  const [roomMode, setRoomMode] = useState<ChatRoomMode>("random");
+  const [privateRoomCode, setPrivateRoomCode] = useState<string | null>(null);
+  const [joinRoomCode, setJoinRoomCode] = useState("");
+  const [creatingPrivateRoom, setCreatingPrivateRoom] = useState(false);
+  const [joiningPrivateRoom, setJoiningPrivateRoom] = useState(false);
+  const [privateRoomError, setPrivateRoomError] = useState<string | null>(null);
   const [room, setRoom] = useState<RoomData | null>(null);
   const [partnerUid, setPartnerUid] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [reactions, setReactions] = useState<
+    Record<string, Record<string, string>>
+  >({});
   const [isStrangerTyping, setIsStrangerTyping] = useState(false);
 
   // Saved chats (Google-authenticated users only)
@@ -105,11 +127,16 @@ export default function HomePage() {
   const hasSavedTextRef = useRef(false);
   const activeChatMetaRef = useRef<SavedChatMetadata | null>(null);
   const activeRoomIdRef = useRef<string | null>(null);
+  const roomModeRef = useRef<ChatRoomMode>("random");
   const userRef = useRef<User | null>(null);
 
   useEffect(() => {
     userRef.current = user;
   }, [user]);
+
+  useEffect(() => {
+    roomModeRef.current = roomMode;
+  }, [roomMode]);
 
   // Assign random anonymous nickname on client mount to avoid hydration mismatch
   useEffect(() => {
@@ -184,6 +211,46 @@ export default function HomePage() {
     }
   }, []);
 
+  const cleanupCurrentRoomStorage = useCallback(async (roomId: string) => {
+    if (roomModeRef.current === "private") {
+      await leaveAndCleanupPrivateRoom(roomId);
+    } else {
+      await disconnectAndCleanupRoom(roomId);
+    }
+  }, []);
+
+  const persistTextMessagesForGoogleUser = useCallback(
+    (nextMessages: ChatMessage[]) => {
+      const currentUser = userRef.current;
+      if (
+        !currentUser ||
+        currentUser.isAnonymous ||
+        !activeChatMetaRef.current
+      ) {
+        return;
+      }
+      for (const msg of nextMessages) {
+        if (
+          msg.type === "text" &&
+          msg.text &&
+          !savedMessageIdsRef.current.has(msg.id)
+        ) {
+          savedMessageIdsRef.current.add(msg.id);
+          hasSavedTextRef.current = true;
+          persistSavedChatMessage(currentUser, activeChatMetaRef.current, {
+            id: msg.id,
+            sender: msg.senderUid === currentUser.uid ? "you" : "stranger",
+            text: msg.text,
+            timestamp: msg.createdAt,
+          }).catch((err) =>
+            console.warn("Failed to persist chat message:", err)
+          );
+        }
+      }
+    },
+    []
+  );
+
   // Cleanup on page unmount
   useEffect(() => {
     return () => {
@@ -200,9 +267,13 @@ export default function HomePage() {
       activeNickname: string
     ) => {
       cleanupActiveSubscriptions();
+      setRoomMode("random");
+      roomModeRef.current = "random";
+      setPrivateRoomCode(null);
       setRoom(null);
       setPartnerUid(null);
       setMessages([]);
+      setReactions({});
       setIsStrangerTyping(false);
       activeRoomIdRef.current = null;
       activeChatMetaRef.current = null;
@@ -226,6 +297,7 @@ export default function HomePage() {
             setRoom(matchedRoom);
             setPartnerUid(matchedPartnerUid);
             setMessages([]);
+            setReactions({});
             setIsStrangerTyping(false);
             setSessionState("connected");
 
@@ -253,40 +325,10 @@ export default function HomePage() {
               {
                 onMessagesChange: (nextMessages) => {
                   setMessages(nextMessages);
-
-                  // Persist text messages ONLY for Google-authenticated users
-                  const currentUser = userRef.current;
-                  if (
-                    currentUser &&
-                    !currentUser.isAnonymous &&
-                    activeChatMetaRef.current
-                  ) {
-                    for (const msg of nextMessages) {
-                      if (
-                        msg.type === "text" &&
-                        msg.text &&
-                        !savedMessageIdsRef.current.has(msg.id)
-                      ) {
-                        savedMessageIdsRef.current.add(msg.id);
-                        hasSavedTextRef.current = true;
-                        persistSavedChatMessage(
-                          currentUser,
-                          activeChatMetaRef.current,
-                          {
-                            id: msg.id,
-                            sender:
-                              msg.senderUid === currentUser.uid
-                                ? "you"
-                                : "stranger",
-                            text: msg.text,
-                            timestamp: msg.createdAt,
-                          }
-                        ).catch((err) =>
-                          console.warn("Failed to persist chat message:", err)
-                        );
-                      }
-                    }
-                  }
+                  persistTextMessagesForGoogleUser(nextMessages);
+                },
+                onReactionsChange: (nextReactions) => {
+                  setReactions(nextReactions);
                 },
                 onStrangerTyping: (typing) => {
                   setIsStrangerTyping(typing);
@@ -327,7 +369,106 @@ export default function HomePage() {
 
       cancelQueueRef.current = cancel;
     },
-    [cleanupActiveSubscriptions]
+    [cleanupActiveSubscriptions, persistTextMessagesForGoogleUser]
+  );
+
+  const beginPrivateRoomSession = useCallback(
+    (
+      roomCode: string,
+      activeUid: string,
+      activeAlias: string,
+      initialRoom: RoomData,
+      initialStatus: PrivateRoomData["status"],
+      initialPartnerUid: string | null
+    ) => {
+      cleanupActiveSubscriptions();
+      setRoomMode("private");
+      roomModeRef.current = "private";
+      setPrivateRoomCode(roomCode);
+      activeRoomIdRef.current = roomCode;
+      setRoom(initialRoom);
+      setPartnerUid(initialPartnerUid);
+      setMessages([]);
+      setReactions({});
+      setIsStrangerTyping(false);
+      savedMessageIdsRef.current = new Set();
+      hasSavedTextRef.current = false;
+
+      if (initialStatus === "active" && initialPartnerUid) {
+        const partnerNickname =
+          initialRoom.participantNicknames?.[initialPartnerUid] || "Partner";
+        activeChatMetaRef.current = {
+          chatId: `private_${roomCode}`,
+          roomId: roomCode,
+          strangerNickname: partnerNickname,
+          strangerTags: [],
+          sharedInterests: [],
+          startedAt: Date.now(),
+        };
+        setSessionState("connected");
+      } else {
+        activeChatMetaRef.current = null;
+        setSessionState("waiting_private");
+      }
+
+      const unsub = subscribeToPrivateRoom(roomCode, activeUid, {
+        onStatusChange: (updatedRoom, status, nextPartnerUid) => {
+          setRoom(updatedRoom);
+          if (status === "active" && nextPartnerUid) {
+            setPartnerUid(nextPartnerUid);
+            if (!activeChatMetaRef.current) {
+              const partnerNickname =
+                updatedRoom.participantNicknames?.[nextPartnerUid] ||
+                generateAnonymousName(activeAlias);
+              activeChatMetaRef.current = {
+                chatId: `private_${roomCode}`,
+                roomId: roomCode,
+                strangerNickname: partnerNickname,
+                strangerTags: [],
+                sharedInterests: [],
+                startedAt: Date.now(),
+              };
+            }
+            setSessionState("connected");
+          }
+        },
+        onMessagesChange: (nextMessages) => {
+          setMessages(nextMessages);
+          persistTextMessagesForGoogleUser(nextMessages);
+        },
+        onReactionsChange: (nextReactions) => {
+          setReactions(nextReactions);
+        },
+        onPartnerTyping: (typing) => {
+          setIsStrangerTyping(typing);
+        },
+        onRoomEnded: () => {
+          if (unsubRoomRef.current) {
+            unsubRoomRef.current();
+            unsubRoomRef.current = null;
+          }
+          const currentUser = userRef.current;
+          if (
+            currentUser &&
+            !currentUser.isAnonymous &&
+            activeChatMetaRef.current &&
+            hasSavedTextRef.current
+          ) {
+            finalizeSavedChat(
+              currentUser,
+              activeChatMetaRef.current.chatId,
+              true
+            ).catch(() => {});
+          }
+          activeRoomIdRef.current = null;
+          setIsStrangerTyping(false);
+          setSessionState("disconnected");
+        },
+      });
+
+      unsubRoomRef.current = unsub;
+    },
+    [cleanupActiveSubscriptions, persistTextMessagesForGoogleUser]
   );
 
   const addInterestTag = (raw: string) => {
@@ -406,8 +547,107 @@ export default function HomePage() {
           ? err.message
           : "Unable to sign in anonymously. Check Firebase Auth settings."
       );
-    } finally {
+      } finally {
       setStartingChat(false);
+    }
+  };
+
+  const handleCreatePrivateRoom = async () => {
+    if (!isFirebaseConfigured) {
+      setPrivateRoomError(
+        "Firebase environment variables are not configured yet. Check .env.local.example."
+      );
+      return;
+    }
+
+    setPrivateRoomError(null);
+    setAuthError(null);
+    setCreatingPrivateRoom(true);
+
+    try {
+      const activeAlias = nickname || generateAnonymousName();
+      if (!nickname) {
+        setNickname(activeAlias);
+      }
+
+      const activeUser = await ensureAnonymousLogin();
+      const { roomCode, room: createdRoom } = await createPrivateRoom(
+        activeUser.uid,
+        activeAlias,
+        gender
+      );
+      beginPrivateRoomSession(
+        roomCode,
+        activeUser.uid,
+        activeAlias,
+        createdRoom,
+        "waiting",
+        null
+      );
+    } catch (err) {
+      setPrivateRoomError(
+        err instanceof Error
+          ? err.message
+          : "Unable to create private room. Please try again."
+      );
+    } finally {
+      setCreatingPrivateRoom(false);
+    }
+  };
+
+  const handleJoinPrivateRoom = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!isFirebaseConfigured) {
+      setPrivateRoomError(
+        "Firebase environment variables are not configured yet. Check .env.local.example."
+      );
+      return;
+    }
+
+    const normalizedCode = normalizePrivateRoomCode(joinRoomCode);
+    if (normalizedCode.length !== 6) {
+      setPrivateRoomError("Please enter a valid 6-character room code.");
+      return;
+    }
+
+    setPrivateRoomError(null);
+    setAuthError(null);
+    setJoiningPrivateRoom(true);
+
+    try {
+      const activeAlias = nickname || generateAnonymousName();
+      if (!nickname) {
+        setNickname(activeAlias);
+      }
+
+      const activeUser = await ensureAnonymousLogin();
+      const {
+        roomCode,
+        room: joinedRoom,
+        partnerUid: hostUid,
+      } = await joinPrivateRoom(
+        normalizedCode,
+        activeUser.uid,
+        activeAlias,
+        gender
+      );
+      setJoinRoomCode("");
+      beginPrivateRoomSession(
+        roomCode,
+        activeUser.uid,
+        activeAlias,
+        joinedRoom,
+        "active",
+        hostUid
+      );
+    } catch (err) {
+      setPrivateRoomError(
+        err instanceof Error
+          ? err.message
+          : "Unable to join private room. Check the code and try again."
+      );
+    } finally {
+      setJoiningPrivateRoom(false);
     }
   };
 
@@ -437,8 +677,9 @@ export default function HomePage() {
         if (activeRoomIdRef.current) {
           const oldRoomId = activeRoomIdRef.current;
           cleanupActiveSubscriptions();
-          await disconnectAndCleanupRoom(oldRoomId);
+          await cleanupCurrentRoomStorage(oldRoomId);
           activeRoomIdRef.current = null;
+          setPrivateRoomCode(null);
           setSessionState("idle");
         }
       } else {
@@ -460,22 +701,29 @@ export default function HomePage() {
     if (activeRoomIdRef.current) {
       const roomId = activeRoomIdRef.current;
       cleanupActiveSubscriptions();
-      await disconnectAndCleanupRoom(roomId);
+      await cleanupCurrentRoomStorage(roomId);
       activeRoomIdRef.current = null;
     } else {
       cleanupActiveSubscriptions();
     }
     await signOutUser();
     setSessionState("idle");
+    setRoomMode("random");
+    roomModeRef.current = "random";
+    setPrivateRoomCode(null);
     setRoom(null);
     setPartnerUid(null);
     setMessages([]);
+    setReactions({});
     setAuthNotice("Signed out.");
   };
 
+  const activeRootNode: RoomRootNode =
+    roomMode === "private" ? "privateRooms" : "active_rooms";
+
   const handleSendMessage = async (text: string) => {
     if (!room?.roomId || !user) return;
-    await sendTextMessage(room.roomId, user.uid, text);
+    await sendTextMessage(room.roomId, user.uid, text, activeRootNode);
   };
 
   const handleSendMedia = async (media: {
@@ -486,12 +734,25 @@ export default function HomePage() {
     kind: "image" | "video";
   }) => {
     if (!room?.roomId || !user) return;
-    await sendMediaMessage(room.roomId, user.uid, media);
+    await sendMediaMessage(room.roomId, user.uid, media, activeRootNode);
   };
 
   const handleTypingChange = (isTyping: boolean) => {
     if (!room?.roomId || !user) return;
-    setTypingStatus(room.roomId, user.uid, isTyping);
+    setTypingStatus(room.roomId, user.uid, isTyping, activeRootNode);
+  };
+
+  const handleToggleReaction = async (msgId: string, emoji: string) => {
+    if (!room?.roomId || !user) return;
+    const currentEmoji = reactions[msgId]?.[user.uid];
+    await toggleMessageReaction(
+      room.roomId,
+      msgId,
+      user.uid,
+      emoji,
+      currentEmoji,
+      activeRootNode
+    );
   };
 
   const handleDisconnect = async () => {
@@ -563,16 +824,63 @@ export default function HomePage() {
     setSessionState("idle");
   };
 
+  const handleCancelPrivateRoom = async () => {
+    const currentRoomCode = activeRoomIdRef.current;
+    cleanupActiveSubscriptions();
+    if (currentRoomCode) {
+      activeRoomIdRef.current = null;
+      await leaveAndCleanupPrivateRoom(currentRoomCode);
+    }
+    setRoom(null);
+    setPartnerUid(null);
+    setMessages([]);
+    setReactions({});
+    setPrivateRoomCode(null);
+    setRoomMode("random");
+    roomModeRef.current = "random";
+    setSessionState("idle");
+  };
+
+  const handleLeavePrivateRoom = async () => {
+    const currentRoomCode = activeRoomIdRef.current;
+    cleanupActiveSubscriptions();
+
+    if (
+      user &&
+      !user.isAnonymous &&
+      activeChatMetaRef.current &&
+      hasSavedTextRef.current
+    ) {
+      await finalizeSavedChat(
+        user,
+        activeChatMetaRef.current.chatId,
+        true
+      ).catch(() => {});
+    }
+
+    if (currentRoomCode) {
+      activeRoomIdRef.current = null;
+      await leaveAndCleanupPrivateRoom(currentRoomCode);
+    }
+
+    setIsStrangerTyping(false);
+    setSessionState("disconnected");
+  };
+
   const handleBackToLanding = async () => {
     const currentRoomId = activeRoomIdRef.current;
     cleanupActiveSubscriptions();
     if (currentRoomId) {
       activeRoomIdRef.current = null;
-      await disconnectAndCleanupRoom(currentRoomId);
+      await cleanupCurrentRoomStorage(currentRoomId);
     }
     setRoom(null);
     setPartnerUid(null);
     setMessages([]);
+    setReactions({});
+    setPrivateRoomCode(null);
+    setRoomMode("random");
+    roomModeRef.current = "random";
     setSessionState("idle");
   };
 
@@ -1019,6 +1327,77 @@ export default function HomePage() {
                   </button>
                 </div>
 
+                {/* Private Room Divider */}
+                <div className="my-5 flex items-center gap-3">
+                  <div className="h-px flex-1 bg-slate-800" />
+                  <span className="text-[11px] font-semibold uppercase tracking-widest text-slate-500">
+                    OR PRIVATE ROOM
+                  </span>
+                  <div className="h-px flex-1 bg-slate-800" />
+                </div>
+
+                {/* Compact Private Room Card */}
+                <div className="rounded-2xl border border-slate-800 bg-[#0B0F19]/80 p-4">
+                  <div className="flex flex-col gap-3">
+                    <button
+                      type="button"
+                      onClick={handleCreatePrivateRoom}
+                      disabled={
+                        creatingPrivateRoom || joiningPrivateRoom || !authReady
+                      }
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-4 py-2.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <KeyRound className="h-3.5 w-3.5 text-emerald-300" />
+                      <span>
+                        {creatingPrivateRoom
+                          ? "Creating Room..."
+                          : "Create Private Room"}
+                      </span>
+                    </button>
+
+                    <form
+                      onSubmit={handleJoinPrivateRoom}
+                      className="flex flex-col gap-2 sm:flex-row"
+                    >
+                      <input
+                        type="text"
+                        value={joinRoomCode}
+                        onChange={(e) => {
+                          setJoinRoomCode(
+                            normalizePrivateRoomCode(e.target.value).slice(0, 6)
+                          );
+                          if (privateRoomError) setPrivateRoomError(null);
+                        }}
+                        placeholder="Enter 6-digit Room Code"
+                        maxLength={6}
+                        aria-label="Enter 6-digit Room Code"
+                        className="h-10 flex-1 rounded-xl border border-slate-800 bg-[#111827] px-3.5 font-mono text-xs font-semibold uppercase tracking-widest text-slate-100 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder-slate-500 outline-none transition focus:border-indigo-500"
+                      />
+                      <button
+                        type="submit"
+                        disabled={
+                          joiningPrivateRoom ||
+                          creatingPrivateRoom ||
+                          !authReady ||
+                          !joinRoomCode.trim()
+                        }
+                        className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/20 px-4 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <LogIn className="h-3.5 w-3.5" />
+                        <span>
+                          {joiningPrivateRoom ? "Joining..." : "Join Room"}
+                        </span>
+                      </button>
+                    </form>
+
+                    {privateRoomError && (
+                      <p className="text-[11px] text-rose-400">
+                        {privateRoomError}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
                 {/* Privacy & Feature Highlights */}
                 <div className="mt-7 grid grid-cols-1 gap-3 border-t border-slate-800/80 pt-6 sm:grid-cols-3">
                   <div className="flex items-start gap-2.5 rounded-xl bg-[#0B0F19]/60 p-3">
@@ -1065,19 +1444,25 @@ export default function HomePage() {
             <ChatWindow
               user={user}
               sessionState={sessionState}
+              roomMode={roomMode}
+              privateRoomCode={privateRoomCode}
               room={room}
               partnerUid={partnerUid}
               myNickname={nickname}
               preferredGender={preferredGender}
               interests={interests}
               messages={messages}
+              reactions={reactions}
               isStrangerTyping={isStrangerTyping}
               onSendMessage={handleSendMessage}
               onSendMedia={handleSendMedia}
               onTypingChange={handleTypingChange}
+              onToggleReaction={handleToggleReaction}
               onNext={handleNext}
               onDisconnect={handleDisconnect}
               onCancelSearch={handleCancelSearch}
+              onCancelPrivateRoom={handleCancelPrivateRoom}
+              onLeavePrivateRoom={handleLeavePrivateRoom}
               onBackToLanding={handleBackToLanding}
               onReportAndBlock={handleReportAndBlock}
               onLinkGoogle={handleGoogleAuth}

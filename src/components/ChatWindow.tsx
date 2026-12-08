@@ -4,22 +4,28 @@ import React, { useEffect, useRef, useState } from "react";
 import { User } from "firebase/auth";
 import {
   AlertTriangle,
+  Check,
+  Copy,
   Eye,
   EyeOff,
   Flag,
   ImagePlus,
+  KeyRound,
   Loader2,
+  Lock,
   LogOut,
   Maximize2,
   Send,
   ShieldAlert,
   SkipForward,
+  SmilePlus,
   Sparkles,
   UserCheck,
   X,
 } from "lucide-react";
 import {
   ChatMessage,
+  ChatRoomMode,
   ChatSessionState,
   PreferredGender,
   RoomData,
@@ -27,15 +33,20 @@ import {
 } from "@/types/chat";
 import { uploadRoomMedia } from "@/lib/mediaHandler";
 
+const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "🔥"] as const;
+
 interface ChatWindowProps {
   user: User | null;
   sessionState: ChatSessionState;
+  roomMode?: ChatRoomMode;
+  privateRoomCode?: string | null;
   room: RoomData | null;
   partnerUid: string | null;
   myNickname?: string;
   preferredGender?: PreferredGender;
   interests: string[];
   messages: ChatMessage[];
+  reactions?: Record<string, Record<string, string>>;
   isStrangerTyping: boolean;
   onSendMessage: (text: string) => Promise<void>;
   onSendMedia: (media: {
@@ -46,9 +57,12 @@ interface ChatWindowProps {
     kind: "image" | "video";
   }) => Promise<void>;
   onTypingChange: (isTyping: boolean) => void;
+  onToggleReaction?: (msgId: string, emoji: string) => Promise<void>;
   onNext: () => void;
   onDisconnect: () => void;
   onCancelSearch: () => void;
+  onCancelPrivateRoom?: () => void;
+  onLeavePrivateRoom?: () => void;
   onBackToLanding: () => void;
   onReportAndBlock: () => Promise<void>;
   onLinkGoogle: () => Promise<void>;
@@ -65,19 +79,25 @@ function formatMessageTime(ts: number): string {
 export function ChatWindow({
   user,
   sessionState,
+  roomMode = "random",
+  privateRoomCode = null,
   room,
   partnerUid,
   myNickname = "You",
   preferredGender = "anyone",
   interests,
   messages,
+  reactions = {},
   isStrangerTyping,
   onSendMessage,
   onSendMedia,
   onTypingChange,
+  onToggleReaction,
   onNext,
   onDisconnect,
   onCancelSearch,
+  onCancelPrivateRoom,
+  onLeavePrivateRoom,
   onBackToLanding,
   onReportAndBlock,
   onLinkGoogle,
@@ -89,6 +109,10 @@ export function ChatWindow({
   const [reporting, setReporting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [activeReactionMsgId, setActiveReactionMsgId] = useState<string | null>(
+    null
+  );
 
   // Safety: blur incoming/shared media by default
   const [blurMediaDefault, setBlurMediaDefault] = useState(true);
@@ -104,6 +128,7 @@ export function ChatWindow({
   const confirmResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isTypingRef = useRef(false);
 
   // Auto-scroll on new messages or typing state
@@ -118,9 +143,11 @@ export function ChatWindow({
     setLightboxMsg(null);
     setMediaError(null);
     setUploadProgress(null);
+    setActiveReactionMsgId(null);
+    setCopiedCode(false);
     setInputText("");
     isTypingRef.current = false;
-  }, [room?.roomId]);
+  }, [room?.roomId, privateRoomCode]);
 
   // Search elapsed timer
   useEffect(() => {
@@ -147,6 +174,8 @@ export function ChatWindow({
         return;
       }
 
+      if (roomMode !== "random") return;
+
       if (sessionState === "connected") {
         e.preventDefault();
         if (!confirmNext) {
@@ -172,15 +201,30 @@ export function ChatWindow({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [confirmNext, lightboxMsg, onNext, sessionState]);
+  }, [confirmNext, lightboxMsg, onNext, roomMode, sessionState]);
 
   useEffect(() => {
     return () => {
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
       if (confirmResetTimerRef.current)
         clearTimeout(confirmResetTimerRef.current);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
+
+  const handleCopyPrivateCode = async () => {
+    if (!privateRoomCode) return;
+    try {
+      await navigator.clipboard.writeText(privateRoomCode);
+      setCopiedCode(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedCode(false);
+      }, 2000);
+    } catch {
+      // Fallback ignored if clipboard unavailable
+    }
+  };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
@@ -341,6 +385,8 @@ export function ChatWindow({
             className={`h-2.5 w-2.5 shrink-0 rounded-full ${
               sessionState === "connected"
                 ? "animate-pulse bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]"
+                : sessionState === "waiting_private"
+                ? "animate-pulse bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.6)]"
                 : sessionState === "searching"
                 ? "animate-ping bg-indigo-400"
                 : "bg-slate-500"
@@ -351,21 +397,53 @@ export function ChatWindow({
               <h2 className="truncate text-sm font-semibold text-slate-100">
                 {sessionState === "searching"
                   ? "Finding a match..."
+                  : sessionState === "waiting_private"
+                  ? "Waiting for partner..."
                   : sessionState === "connected"
                   ? partnerNickname
+                  : roomMode === "private"
+                  ? "Private room ended"
                   : `${partnerNickname} disconnected`}
               </h2>
-              {partnerGender && sessionState !== "searching" && (
-                <span
-                  className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${
-                    partnerGender === "male"
-                      ? "border-sky-500/30 bg-sky-500/15 text-sky-300"
-                      : "border-pink-500/30 bg-pink-500/15 text-pink-300"
-                  }`}
-                >
-                  {partnerGender}
-                </span>
+              {roomMode === "private" && privateRoomCode && (
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/35 bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-medium text-indigo-200">
+                  <Lock className="h-3 w-3 text-indigo-300" />
+                  <span className="font-mono font-bold tracking-wider">
+                    {privateRoomCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyPrivateCode}
+                    className="ml-0.5 inline-flex items-center gap-1 rounded-full bg-indigo-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-100 transition hover:bg-indigo-500/40"
+                    title="Copy Room Code"
+                  >
+                    {copiedCode ? (
+                      <>
+                        <Check className="h-2.5 w-2.5 text-emerald-300" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-2.5 w-2.5" />
+                        <span>Copy Code</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               )}
+              {partnerGender &&
+                sessionState !== "searching" &&
+                sessionState !== "waiting_private" && (
+                  <span
+                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${
+                      partnerGender === "male"
+                        ? "border-sky-500/30 bg-sky-500/15 text-sky-300"
+                        : "border-pink-500/30 bg-pink-500/15 text-pink-300"
+                    }`}
+                  >
+                    {partnerGender}
+                  </span>
+                )}
               {sharedInterests.length > 0 && sessionState === "connected" && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
                   <Sparkles className="h-3 w-3" />
@@ -398,6 +476,17 @@ export function ChatWindow({
 
         {/* Controls */}
         <div className="flex flex-wrap items-center gap-2">
+          {sessionState === "waiting_private" && onCancelPrivateRoom && (
+            <button
+              type="button"
+              onClick={onCancelPrivateRoom}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>Cancel Room</span>
+            </button>
+          )}
+
           {sessionState === "connected" && (
             <>
               <button
@@ -420,31 +509,44 @@ export function ChatWindow({
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={handleReportClick}
-                disabled={reporting}
-                title={`Report and block ${partnerNickname}`}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-50"
-              >
-                <Flag className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">
-                  {reporting ? "Reporting..." : "Report / Block"}
-                </span>
-              </button>
+              {roomMode === "private" ? (
+                <button
+                  type="button"
+                  onClick={onLeavePrivateRoom || onDisconnect}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/20"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Leave Room</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleReportClick}
+                    disabled={reporting}
+                    title={`Report and block ${partnerNickname}`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-50"
+                  >
+                    <Flag className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">
+                      {reporting ? "Reporting..." : "Report / Block"}
+                    </span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={onDisconnect}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-700"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Disconnect</span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={onDisconnect}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-700"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Disconnect</span>
+                  </button>
+                </>
+              )}
             </>
           )}
 
-          {sessionState !== "searching" && (
+          {roomMode === "random" && sessionState !== "searching" && (
             <button
               type="button"
               onClick={handleNextButtonClick}
@@ -467,7 +569,58 @@ export function ChatWindow({
 
       {/* Main Message Area */}
       <div className="flex-1 overflow-y-auto px-4 py-4">
-        {sessionState === "searching" ? (
+        {sessionState === "waiting_private" ? (
+          <div className="flex h-full flex-col items-center justify-center text-center">
+            <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
+              <KeyRound className="h-8 w-8" />
+            </div>
+            <h3 className="text-base font-semibold text-slate-100">
+              Waiting for partner to join...
+            </h3>
+            <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-400">
+              Share this 6-character room code with your friend. You will
+              connect automatically as soon as they join as{" "}
+              <span className="font-medium text-emerald-300">{myNickname}</span>
+              &apos;s partner.
+            </p>
+
+            {privateRoomCode && (
+              <div className="mt-5 flex flex-col items-center gap-3 rounded-2xl border border-indigo-500/30 bg-[#0B0F19]/90 px-6 py-4 shadow-lg">
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+                  Private Room Code
+                </span>
+                <span className="font-mono text-3xl font-bold tracking-[0.25em] text-white">
+                  {privateRoomCode}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyPrivateCode}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25"
+                >
+                  {copiedCode ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" />
+                      <span>Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>Copy Code</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={onCancelPrivateRoom || onBackToLanding}
+              className="mt-6 rounded-xl border border-slate-700 bg-slate-800/80 px-4 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-700"
+            >
+              Cancel Room
+            </button>
+          </div>
+        ) : sessionState === "searching" ? (
           <div className="flex h-full flex-col items-center justify-center text-center">
             <div className="relative mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
               <Loader2 className="h-8 w-8 animate-spin" />
@@ -517,7 +670,9 @@ export function ChatWindow({
               <div className="inline-flex items-center gap-2 rounded-full border border-slate-800 bg-[#0B0F19]/80 px-3.5 py-1 text-[11px] text-slate-400">
                 <UserCheck className="h-3.5 w-3.5 text-emerald-400" />
                 <span>
-                  {sharedInterests.length > 0
+                  {roomMode === "private" && privateRoomCode
+                    ? `Private Room ${privateRoomCode} · You (${myNickname}) are chatting with ${partnerNickname}. Say hi!`
+                    : sharedInterests.length > 0
                     ? `You (${myNickname}) are chatting with ${partnerNickname}! Shared interests: ${sharedInterests
                         .map((t) => `#${t}`)
                         .join(", ")}`
@@ -530,11 +685,26 @@ export function ChatWindow({
             {messages.map((msg) => {
               const isOwn = msg.senderUid === user?.uid;
               const visible = isMediaVisible(msg.id, isOwn);
+              const msgReactions = reactions[msg.id] || {};
+              const reactionGroups = Object.entries(msgReactions).reduce<
+                Record<string, { count: number; reactedByMe: boolean }>
+              >((acc, [reactorUid, emoji]) => {
+                if (!emoji) return acc;
+                if (!acc[emoji]) {
+                  acc[emoji] = { count: 0, reactedByMe: false };
+                }
+                acc[emoji].count += 1;
+                if (user?.uid && reactorUid === user.uid) {
+                  acc[emoji].reactedByMe = true;
+                }
+                return acc;
+              }, {});
+              const reactionEntries = Object.entries(reactionGroups);
 
               return (
                 <div
                   key={msg.id}
-                  className={`flex flex-col ${
+                  className={`group/msg flex flex-col ${
                     isOwn ? "items-end" : "items-start"
                   }`}
                 >
@@ -551,97 +721,177 @@ export function ChatWindow({
                     <span>{formatMessageTime(msg.createdAt)}</span>
                   </div>
 
-                  {msg.type === "text" && (
-                    <div
-                      className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-sm ${
-                        isOwn
-                          ? "rounded-tr-sm bg-indigo-600 text-white"
-                          : "rounded-tl-sm border border-slate-800 bg-[#0B0F19] text-slate-100"
-                      }`}
-                    >
-                      <p className="whitespace-pre-wrap break-words">
-                        {msg.text}
-                      </p>
-                    </div>
-                  )}
-
-                  {msg.type === "image" && msg.mediaUrl && (
-                    <div className="group relative max-w-[280px] overflow-hidden rounded-2xl border border-slate-800 bg-[#0B0F19]">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={msg.mediaUrl}
-                        alt={msg.fileName || "Shared image"}
-                        onClick={() => {
-                          if (visible) {
-                            setLightboxMsg(msg);
-                          } else {
-                            toggleReveal(msg.id);
-                          }
-                        }}
-                        className={`max-h-72 w-full cursor-pointer object-cover transition duration-300 ${
-                          visible ? "blur-0" : "scale-105 blur-xl"
+                  <div
+                    className={`flex items-end gap-1.5 ${
+                      isOwn ? "flex-row-reverse" : "flex-row"
+                    }`}
+                  >
+                    {msg.type === "text" && (
+                      <div
+                        className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-sm sm:max-w-md ${
+                          isOwn
+                            ? "rounded-tr-sm bg-indigo-600 text-white"
+                            : "rounded-tl-sm border border-slate-800 bg-[#0B0F19] text-slate-100"
                         }`}
-                      />
+                      >
+                        <p className="whitespace-pre-wrap break-words">
+                          {msg.text}
+                        </p>
+                      </div>
+                    )}
 
-                      {!visible ? (
-                        <button
-                          type="button"
-                          onClick={() => toggleReveal(msg.id)}
-                          className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/50 p-3 text-center text-xs font-medium text-slate-100 transition hover:bg-black/40"
-                        >
-                          <EyeOff className="h-5 w-5 text-indigo-300" />
-                          <span>Blurred for safety</span>
-                          <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px]">
-                            Click to reveal
-                          </span>
-                        </button>
-                      ) : (
-                        <div className="absolute right-2 top-2 flex gap-1.5 opacity-0 transition group-hover:opacity-100">
+                    {msg.type === "image" && msg.mediaUrl && (
+                      <div className="group relative max-w-[280px] overflow-hidden rounded-2xl border border-slate-800 bg-[#0B0F19]">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={msg.mediaUrl}
+                          alt={msg.fileName || "Shared image"}
+                          onClick={() => {
+                            if (visible) {
+                              setLightboxMsg(msg);
+                            } else {
+                              toggleReveal(msg.id);
+                            }
+                          }}
+                          className={`max-h-72 w-full cursor-pointer object-cover transition duration-300 ${
+                            visible ? "blur-0" : "scale-105 blur-xl"
+                          }`}
+                        />
+
+                        {!visible ? (
                           <button
                             type="button"
                             onClick={() => toggleReveal(msg.id)}
-                            className="rounded-lg bg-black/70 p-1.5 text-slate-200 hover:bg-black"
-                            title="Hide / Blur image"
+                            className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/50 p-3 text-center text-xs font-medium text-slate-100 transition hover:bg-black/40"
                           >
-                            <EyeOff className="h-3.5 w-3.5" />
+                            <EyeOff className="h-5 w-5 text-indigo-300" />
+                            <span>Blurred for safety</span>
+                            <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px]">
+                              Click to reveal
+                            </span>
                           </button>
+                        ) : (
+                          <div className="absolute right-2 top-2 flex gap-1.5 opacity-0 transition group-hover:opacity-100">
+                            <button
+                              type="button"
+                              onClick={() => toggleReveal(msg.id)}
+                              className="rounded-lg bg-black/70 p-1.5 text-slate-200 hover:bg-black"
+                              title="Hide / Blur image"
+                            >
+                              <EyeOff className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setLightboxMsg(msg)}
+                              className="rounded-lg bg-black/70 p-1.5 text-slate-200 hover:bg-black"
+                              title="Expand image"
+                            >
+                              <Maximize2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {msg.type === "video" && msg.mediaUrl && (
+                      <div className="relative max-w-[300px] overflow-hidden rounded-2xl border border-slate-800 bg-[#0B0F19]">
+                        <video
+                          src={msg.mediaUrl}
+                          controls={visible}
+                          playsInline
+                          preload="metadata"
+                          className={`max-h-72 w-full bg-black transition duration-300 ${
+                            visible ? "blur-0" : "scale-105 blur-xl"
+                          }`}
+                        />
+                        {!visible && (
                           <button
                             type="button"
-                            onClick={() => setLightboxMsg(msg)}
-                            className="rounded-lg bg-black/70 p-1.5 text-slate-200 hover:bg-black"
-                            title="Expand image"
+                            onClick={() => toggleReveal(msg.id)}
+                            className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/55 p-3 text-center text-xs font-medium text-slate-100 transition hover:bg-black/45"
                           >
-                            <Maximize2 className="h-3.5 w-3.5" />
+                            <EyeOff className="h-5 w-5 text-indigo-300" />
+                            <span>Video blurred for safety</span>
+                            <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px]">
+                              Click to reveal
+                            </span>
                           </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                        )}
+                      </div>
+                    )}
 
-                  {msg.type === "video" && msg.mediaUrl && (
-                    <div className="relative max-w-[300px] overflow-hidden rounded-2xl border border-slate-800 bg-[#0B0F19]">
-                      <video
-                        src={msg.mediaUrl}
-                        controls={visible}
-                        playsInline
-                        preload="metadata"
-                        className={`max-h-72 w-full bg-black transition duration-300 ${
-                          visible ? "blur-0" : "scale-105 blur-xl"
-                        }`}
-                      />
-                      {!visible && (
+                    {sessionState === "connected" && onToggleReaction && (
+                      <div className="relative">
                         <button
                           type="button"
-                          onClick={() => toggleReveal(msg.id)}
-                          className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/55 p-3 text-center text-xs font-medium text-slate-100 transition hover:bg-black/45"
+                          onClick={() =>
+                            setActiveReactionMsgId((prev) =>
+                              prev === msg.id ? null : msg.id
+                            )
+                          }
+                          title="React to message"
+                          className={`rounded-full p-1 text-slate-500 transition hover:bg-slate-800 hover:text-slate-200 ${
+                            activeReactionMsgId === msg.id
+                              ? "opacity-100"
+                              : "opacity-60 sm:opacity-0 sm:group-hover/msg:opacity-100"
+                          }`}
                         >
-                          <EyeOff className="h-5 w-5 text-indigo-300" />
-                          <span>Video blurred for safety</span>
-                          <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px]">
-                            Click to reveal
-                          </span>
+                          <SmilePlus className="h-3.5 w-3.5" />
                         </button>
-                      )}
+
+                        {activeReactionMsgId === msg.id && (
+                          <div
+                            className={`absolute bottom-7 z-20 flex items-center gap-1 rounded-full border border-slate-700 bg-[#0B0F19] px-2 py-1 shadow-xl ${
+                              isOwn ? "right-0" : "left-0"
+                            }`}
+                          >
+                            {QUICK_REACTIONS.map((emoji) => (
+                              <button
+                                key={emoji}
+                                type="button"
+                                onClick={() => {
+                                  setActiveReactionMsgId(null);
+                                  onToggleReaction(msg.id, emoji).catch(
+                                    () => {}
+                                  );
+                                }}
+                                className="rounded-full p-1 text-sm leading-none transition hover:scale-110 hover:bg-slate-800"
+                              >
+                                {emoji}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {reactionEntries.length > 0 && (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {reactionEntries.map(([emoji, info]) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          disabled={
+                            sessionState !== "connected" || !onToggleReaction
+                          }
+                          onClick={() =>
+                            onToggleReaction?.(msg.id, emoji).catch(() => {})
+                          }
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition ${
+                            info.reactedByMe
+                              ? "border-indigo-500/40 bg-indigo-500/20 text-indigo-200"
+                              : "border-slate-800 bg-[#0B0F19] text-slate-300 hover:border-slate-700"
+                          }`}
+                        >
+                          <span>{emoji}</span>
+                          {info.count > 1 && (
+                            <span className="text-[10px] text-slate-400">
+                              {info.count}
+                            </span>
+                          )}
+                        </button>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -664,24 +914,27 @@ export function ChatWindow({
             {sessionState === "disconnected" && (
               <div className="mt-4 flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-[#0B0F19]/80 p-5 text-center">
                 <p className="text-sm font-medium text-slate-200">
-                  Chat with {partnerNickname} ended. Ephemeral messages were
-                  cleared.
+                  {roomMode === "private"
+                    ? `Private room ${privateRoomCode || ""} ended. Ephemeral messages were cleared.`
+                    : `Chat with ${partnerNickname} ended. Ephemeral messages were cleared.`}
                 </p>
                 <div className="flex flex-wrap justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={onNext}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500"
-                  >
-                    <SkipForward className="h-3.5 w-3.5" />
-                    Find Next Match (Esc)
-                  </button>
+                  {roomMode === "random" && (
+                    <button
+                      type="button"
+                      onClick={onNext}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500"
+                    >
+                      <SkipForward className="h-3.5 w-3.5" />
+                      Find Next Match (Esc)
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={onBackToLanding}
                     className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-700"
                   >
-                    Edit Interests
+                    {roomMode === "private" ? "Back to Home" : "Edit Interests"}
                   </button>
                 </div>
               </div>
@@ -759,8 +1012,12 @@ export function ChatWindow({
           placeholder={
             sessionState === "connected"
               ? "Type a message..."
+              : sessionState === "waiting_private"
+              ? "Waiting for partner to join..."
               : sessionState === "searching"
               ? "Waiting for a match..."
+              : roomMode === "private"
+              ? "Private room ended"
               : "Disconnected — press Esc for next stranger"
           }
           maxLength={2000}

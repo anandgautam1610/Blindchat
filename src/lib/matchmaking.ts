@@ -454,6 +454,7 @@ export function startMatchmaking(
 
 export interface RoomSubscriptionCallbacks {
   onMessagesChange: (messages: ChatMessage[]) => void;
+  onReactionsChange?: (reactions: Record<string, Record<string, string>>) => void;
   onStrangerTyping: (isTyping: boolean) => void;
   onRoomEnded: () => void;
 }
@@ -505,6 +506,7 @@ export function subscribeToRoom(
       .sort((a, b) => a.createdAt - b.createdAt);
 
     callbacks.onMessagesChange(list);
+    callbacks.onReactionsChange?.(val.reactions || {});
   });
 
   const unsubTyping = onValue(partnerTypingRef, (snap) => {
@@ -521,16 +523,19 @@ export function subscribeToRoom(
   };
 }
 
+export type RoomRootNode = "active_rooms" | "privateRooms";
+
 export async function sendTextMessage(
   roomId: string,
   senderUid: string,
-  text: string
+  text: string,
+  rootNode: RoomRootNode = "active_rooms"
 ): Promise<string> {
   const trimmed = text.trim();
   if (!trimmed) return "";
 
   const { rtdb } = getFirebaseClients();
-  const messagesRef = ref(rtdb, `active_rooms/${roomId}/messages`);
+  const messagesRef = ref(rtdb, `${rootNode}/${roomId}/messages`);
   const newMsgRef = push(messagesRef);
   const id = newMsgRef.key || `${Date.now()}`;
 
@@ -548,10 +553,11 @@ export async function sendTextMessage(
 export async function sendMediaMessage(
   roomId: string,
   senderUid: string,
-  media: UploadedMedia
+  media: UploadedMedia,
+  rootNode: RoomRootNode = "active_rooms"
 ): Promise<string> {
   const { rtdb } = getFirebaseClients();
-  const messagesRef = ref(rtdb, `active_rooms/${roomId}/messages`);
+  const messagesRef = ref(rtdb, `${rootNode}/${roomId}/messages`);
   const newMsgRef = push(messagesRef);
   const id = newMsgRef.key || `${Date.now()}`;
 
@@ -572,11 +578,12 @@ export async function sendMediaMessage(
 export async function setTypingStatus(
   roomId: string,
   uid: string,
-  isTyping: boolean
+  isTyping: boolean,
+  rootNode: RoomRootNode = "active_rooms"
 ): Promise<void> {
   try {
     const { rtdb } = getFirebaseClients();
-    const typingRef = ref(rtdb, `active_rooms/${roomId}/typing/${uid}`);
+    const typingRef = ref(rtdb, `${rootNode}/${roomId}/typing/${uid}`);
     if (isTyping) {
       await set(typingRef, true);
     } else {
@@ -584,6 +591,23 @@ export async function setTypingStatus(
     }
   } catch {
     // Ignore typing errors if room already closed
+  }
+}
+
+export async function toggleMessageReaction(
+  roomId: string,
+  msgId: string,
+  uid: string,
+  emoji: string,
+  currentEmoji: string | undefined,
+  rootNode: RoomRootNode = "active_rooms"
+): Promise<void> {
+  const { rtdb } = getFirebaseClients();
+  const reactionRef = ref(rtdb, `${rootNode}/${roomId}/reactions/${msgId}/${uid}`);
+  if (currentEmoji === emoji) {
+    await remove(reactionRef);
+  } else {
+    await set(reactionRef, emoji);
   }
 }
 

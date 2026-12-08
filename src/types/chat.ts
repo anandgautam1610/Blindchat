@@ -27,6 +27,23 @@ export interface RoomData {
   sharedInterests?: string[];
   typing?: Record<string, boolean>;
   messages?: Record<string, ChatMessage>;
+  reactions?: Record<string, Record<string, string>>;
+}
+
+export interface PrivateRoomData {
+  roomCode: string;
+  createdAt: number | object;
+  hostUid: string;
+  hostAlias: string;
+  guestUid?: string;
+  guestAlias?: string;
+  status: "waiting" | "active" | "closed";
+  participants: Record<string, boolean>;
+  participantNicknames: Record<string, string>;
+  participantGenders?: Record<string, UserGender>;
+  typing?: Record<string, boolean>;
+  messages?: Record<string, ChatMessage>;
+  reactions?: Record<string, Record<string, string>>;
 }
 
 export type MessageType = "text" | "image" | "video" | "system";
@@ -64,5 +81,8 @@ export interface SavedChat {
 export type ChatSessionState =
   | "idle"
   | "searching"
+  | "waiting_private"
   | "connected"
   | "disconnected";
+
+export type ChatRoomMode = "random" | "private";

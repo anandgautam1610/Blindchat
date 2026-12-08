@@ -37,6 +37,36 @@
           "$uid": {
             ".validate": "$uid === auth.uid && newData.isBoolean()"
           }
+        },
+        "reactions": {
+          "$msgId": {
+            "$uid": {
+              ".validate": "$uid === auth.uid && newData.isString() && newData.val().length <= 16"
+            }
+          }
+        }
+      }
+    },
+    "privateRooms": {
+      "$roomCode": {
+        ".read": "auth != null && (!data.exists() || data.child('status').val() === 'waiting' || data.child('participants/' + auth.uid).val() === true)",
+        ".write": "auth != null && ((!data.exists() && newData.exists() && newData.child('hostUid').val() === auth.uid && newData.child('status').val() === 'waiting' && newData.child('participants/' + auth.uid).val() === true) || (data.exists() && newData.exists() && data.child('status').val() === 'waiting' && data.child('participants/' + auth.uid).val() !== true && newData.child('status').val() === 'active' && newData.child('participants/' + auth.uid).val() === true && newData.child('hostUid').val() === data.child('hostUid').val() && newData.child('participants/' + data.child('hostUid').val()).val() === true) || (data.exists() && data.child('participants/' + auth.uid).val() === true))",
+        "messages": {
+          "$msgId": {
+            ".validate": "newData.hasChildren(['senderUid', 'type', 'createdAt']) && newData.child('senderUid').val() === auth.uid"
+          }
+        },
+        "typing": {
+          "$uid": {
+            ".validate": "$uid === auth.uid && newData.isBoolean()"
+          }
+        },
+        "reactions": {
+          "$msgId": {
+            "$uid": {
+              ".validate": "$uid === auth.uid && newData.isString() && newData.val().length <= 16"
+            }
+          }
         }
       }
     }
